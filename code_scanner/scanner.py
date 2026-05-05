@@ -78,4 +78,29 @@ def _print_report(
 
 
 def run_duplicates(path: str) -> None:
-    pass
+    root = Path(path).resolve()
+    file_set = discover_files(root)
+
+    if not file_set.all_files:
+        print("No Python files found.")
+        return
+
+    result = analyze_duplication(file_set.all_files)
+
+    print("Code Duplication — Detailed Report")
+    print("=" * 50)
+    print()
+    print(f"Duplication ratio: {result.duplication_ratio}% ({result.duplicated_lines} / {result.total_lines} lines)")
+
+    if not result.blocks:
+        print("\nNo duplicated blocks found.")
+        return
+
+    print(f"Duplicated blocks: {len(result.blocks)}")
+    print()
+
+    for i, block in enumerate(result.blocks, 1):
+        print(f"  Block {i} ({block.line_count} lines):")
+        for filepath, start, end in block.locations:
+            print(f"    {filepath}:{start}-{end}")
+        print()
