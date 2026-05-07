@@ -2,6 +2,7 @@
 from pathlib import Path
 
 from code_scanner.discovery import discover_files
+from code_scanner.issues import Issue
 from code_scanner.analyzers.complexity import analyze_complexity
 from code_scanner.analyzers.test_coverage import analyze_test_coverage
 from code_scanner.analyzers.duplication import analyze_duplication
@@ -29,6 +30,8 @@ def run_selected(path: str, analyzers: list[str]) -> dict:
         results["test_coverage"] = analyze_test_coverage(
             source_count=len(file_set.source_files),
             test_count=len(file_set.test_files),
+            source_files=file_set.source_files,
+            test_files=file_set.test_files,
         )
     if "duplication" in analyzers:
         results["duplication"] = analyze_duplication(file_set.all_files)
@@ -42,6 +45,27 @@ def run_selected(path: str, analyzers: list[str]) -> dict:
             duplication=results["duplication"].score,
             documentation=results["documentation"].score,
         )
+
+    all_issues: list[Issue] = []
+    if "complexity" in results:
+        all_issues.extend(results["complexity"].issues)
+    if "documentation" in results:
+        all_issues.extend(results["documentation"].issues)
+    if "test_coverage" in results:
+        all_issues.extend(results["test_coverage"].issues)
+    if "duplication" in results:
+        for block in results["duplication"].blocks:
+            for filepath, start, end in block.locations:
+                all_issues.append(Issue(
+                    type="duplication",
+                    file_path=filepath,
+                    function_name=None,
+                    line_number=start,
+                    severity="medium" if block.line_count > 10 else "low",
+                    message=f"Duplicated block ({block.line_count} lines)",
+                    metrics={"line_count": block.line_count, "start": start, "end": end},
+                ))
+    results["issues"] = all_issues
 
     return results
 

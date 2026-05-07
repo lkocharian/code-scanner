@@ -16,6 +16,7 @@ def _interactive_menu(root: Path) -> None:
     from InquirerPy import inquirer
     from InquirerPy.validator import EmptyInputValidator
 
+    from code_scanner.explore import run_explore
     from code_scanner.report import export_html
     from code_scanner.ui import (
         print_welcome,
@@ -62,6 +63,7 @@ def _interactive_menu(root: Path) -> None:
     action = inquirer.select(
         message=">>> NEXT ACTION:",
         choices=[
+            {"name": "Explore Codebase", "value": "explore"},
             {"name": "Export to HTML", "value": "export"},
             {"name": "Exit", "value": "exit"},
         ],
@@ -70,6 +72,9 @@ def _interactive_menu(root: Path) -> None:
     if action == "export":
         filename = export_html(results)
         print(f"  >>> REPORT SAVED TO: {filename}")
+    elif action == "explore":
+        issues = results.get("issues", [])
+        run_explore(issues)
 
 
 def main():
