@@ -1,7 +1,9 @@
 # code_scanner/analyzers/complexity.py
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from code_scanner.issues import Issue
 
 
 @dataclass
@@ -9,6 +11,7 @@ class ComplexityResult:
     score: int
     avg_cyclomatic: float
     avg_nesting_depth: float
+    issues: list[Issue] = field(default_factory=list)
 
 
 def _cyclomatic_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
@@ -69,10 +72,11 @@ def _score_nesting(avg: float) -> float:
 
 def analyze_complexity(files: list[Path]) -> ComplexityResult:
     if not files:
-        return ComplexityResult(score=100, avg_cyclomatic=0.0, avg_nesting_depth=0.0)
+        return ComplexityResult(score=100, avg_cyclomatic=0.0, avg_nesting_depth=0.0, issues=[])
 
     all_cyclomatic: list[int] = []
     all_nesting: list[int] = []
+    issues: list[Issue] = []
 
     for path in files:
         try:
@@ -82,11 +86,25 @@ def analyze_complexity(files: list[Path]) -> ComplexityResult:
 
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                all_cyclomatic.append(_cyclomatic_complexity(node))
-                all_nesting.append(_max_nesting_depth(node))
+                cc = _cyclomatic_complexity(node)
+                nd = _max_nesting_depth(node)
+                all_cyclomatic.append(cc)
+                all_nesting.append(nd)
+
+                if cc > 10 or nd > 3:
+                    severity = "high" if cc > 15 or nd > 5 else "medium"
+                    issues.append(Issue(
+                        type="complexity",
+                        file_path=str(path),
+                        function_name=node.name,
+                        line_number=node.lineno,
+                        severity=severity,
+                        message=f"Cyclomatic complexity {cc}, nesting depth {nd}",
+                        metrics={"cyclomatic": cc, "nesting_depth": nd},
+                    ))
 
     if not all_cyclomatic:
-        return ComplexityResult(score=100, avg_cyclomatic=0.0, avg_nesting_depth=0.0)
+        return ComplexityResult(score=100, avg_cyclomatic=0.0, avg_nesting_depth=0.0, issues=[])
 
     avg_cc = sum(all_cyclomatic) / len(all_cyclomatic)
     avg_nd = sum(all_nesting) / len(all_nesting)
@@ -99,4 +117,5 @@ def analyze_complexity(files: list[Path]) -> ComplexityResult:
         score=round(combined),
         avg_cyclomatic=round(avg_cc, 1),
         avg_nesting_depth=round(avg_nd, 1),
+        issues=issues,
     )

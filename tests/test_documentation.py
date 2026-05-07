@@ -52,3 +52,26 @@ class User:
 def test_empty_file_list_returns_perfect_score():
     result = analyze_documentation([])
     assert result.score == 100
+
+
+def test_documentation_returns_issues():
+    code = '''
+def undocumented_func():
+    pass
+
+def documented_func():
+    """This has docs."""
+    pass
+'''
+    with tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+        f.write(code)
+        path = Path(f.name)
+
+    result = analyze_documentation([path])
+
+    assert hasattr(result, "issues")
+    assert isinstance(result.issues, list)
+    assert len(result.issues) >= 1
+    func_issues = [i for i in result.issues if i.function_name == "undocumented_func"]
+    assert len(func_issues) == 1
+    assert func_issues[0].type == "documentation"
