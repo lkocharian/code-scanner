@@ -4,7 +4,9 @@ import threading
 from pathlib import Path
 
 from code_scanner.issues import Issue
-from code_scanner.map_renderer import build_room_graph, render_room, Room, FileNode
+from code_scanner.map_renderer import (
+    build_room_graph, render_room, Room, PlacedObject, ROBOT_WIDTH,
+)
 from code_scanner.overlay import format_overlay_lines
 from code_scanner.ai_suggestions import get_suggestion
 
@@ -13,7 +15,7 @@ class ExploreState:
     def __init__(self, rooms: dict[str, Room]):
         self.rooms = rooms
         self.current_room_path = self._find_start_room()
-        self.robot_pos = (6, 4)
+        self.robot_pos = (4, 5)
         self.overlay_visible = False
         self.overlay_issue: Issue | None = None
         self.overlay_suggestion: str | None = None
@@ -31,18 +33,18 @@ class ExploreState:
     def enter_room(self, room_path: str):
         if room_path in self.rooms:
             self.current_room_path = room_path
-            self.robot_pos = (6, 4)
+            self.robot_pos = (4, 5)
 
     def go_back(self):
         parent = self.current_room.parent
         if parent and parent in self.rooms:
             self.current_room_path = parent
-            self.robot_pos = (6, 4)
+            self.robot_pos = (4, 5)
 
     def move(self, dy: int, dx: int, max_y: int, max_x: int):
         new_y = self.robot_pos[1] + dy
         new_x = self.robot_pos[0] + dx
-        if 0 <= new_x < max_x and 0 <= new_y < max_y:
+        if 0 <= new_x < max_x - ROBOT_WIDTH and 0 <= new_y < max_y:
             self.robot_pos = (new_x, new_y)
 
     def show_overlay(self, issue: Issue):
@@ -78,28 +80,33 @@ def _fetch_suggestion_async(state: ExploreState):
     state._suggestion_loading = False
 
 
-def _find_interactable(state: ExploreState) -> Issue | str | None:
-    room = state.current_room
-    ry = state.robot_pos[1]
+def _find_nearby_object(
+    robot_pos: tuple[int, int],
+    placed: list[PlacedObject],
+    doorway_rows: dict[int, str],
+    parent_row: int,
+    inner_w: int,
+    room: Room,
+) -> Issue | str | None:
+    rx, ry = robot_pos
+    proximity = 2
 
-    # Check which line the robot is on relative to room layout
-    # Files start at line index 4, doorways after files + 1 blank line
-    file_start = 4
-    file_end = file_start + len(room.files)
+    # Check file objects
+    for obj in placed:
+        if obj.file_node is None:
+            continue
+        if abs(ry - obj.y) <= proximity and obj.x - proximity <= rx <= obj.x + len(obj.label) + proximity:
+            if obj.file_node.issues:
+                return obj.file_node.issues[0]
 
-    if file_start <= ry < file_end:
-        file_idx = ry - file_start
-        if file_idx < len(room.files):
-            fnode = room.files[file_idx]
-            if fnode.issues:
-                return fnode.issues[0]
+    # Check doorway gaps (right wall)
+    for dw_row, dw_path in doorway_rows.items():
+        if abs(ry - dw_row) <= proximity and rx >= inner_w - 15:
+            return dw_path
 
-    doorway_start = file_end + 1
-    doorway_end = doorway_start + len(room.doorways)
-    if doorway_start <= ry < doorway_end:
-        dw_idx = ry - doorway_start
-        if dw_idx < len(room.doorways):
-            return room.doorways[dw_idx]
+    # Check parent doorway (left wall)
+    if room.parent and abs(ry - parent_row) <= proximity and rx <= 5:
+        return "__parent__"
 
     return None
 
@@ -125,7 +132,12 @@ def run_explore(issues: list[Issue]):
             stdscr.clear()
             height, width = stdscr.getmaxyx()
 
-            room_lines = render_room(state.current_room, state.robot_pos, width, height)
+            inner_w = width - 4
+            inner_h = height - 4
+
+            room_lines, placed, doorway_rows, parent_row = render_room(
+                state.current_room, state.robot_pos, width, height
+            )
             for i, line in enumerate(room_lines):
                 if i < height - 1:
                     try:
@@ -133,7 +145,7 @@ def run_explore(issues: list[Issue]):
                     except curses.error:
                         pass
 
-            status = " [Arrows] Move  [Enter] Interact  [Esc] Back  [q] Quit"
+            status = " [◉] Move: ←↑↓→  Interact: Enter  Back: Esc  Quit: q"
             try:
                 stdscr.addnstr(height - 1, 0, status, width - 1)
             except curses.error:
@@ -166,22 +178,26 @@ def run_explore(issues: list[Issue]):
             if key == ord("q"):
                 break
             elif key == curses.KEY_UP:
-                state.move(-1, 0, height, width)
+                state.move(-1, 0, inner_h, inner_w)
             elif key == curses.KEY_DOWN:
-                state.move(1, 0, height, width)
+                state.move(1, 0, inner_h, inner_w)
             elif key == curses.KEY_LEFT:
-                state.move(0, -1, height, width)
+                state.move(0, -1, inner_h, inner_w)
             elif key == curses.KEY_RIGHT:
-                state.move(0, 1, height, width)
+                state.move(0, 1, inner_h, inner_w)
             elif key == 27:  # Esc — go back
                 state.go_back()
             elif key in (curses.KEY_ENTER, 10, 13):
-                target = _find_interactable(state)
+                target = _find_nearby_object(
+                    state.robot_pos, placed, doorway_rows, parent_row, inner_w, state.current_room
+                )
                 if isinstance(target, Issue):
                     state.show_overlay(target)
                     thread = threading.Thread(target=_fetch_suggestion_async, args=(state,))
                     thread.daemon = True
                     thread.start()
+                elif target == "__parent__":
+                    state.go_back()
                 elif isinstance(target, str):
                     state.enter_room(target)
 

@@ -15,7 +15,7 @@ def test_explore_state_initial_room():
     state = ExploreState(rooms)
 
     assert state.current_room_path == "src"
-    assert state.robot_pos == (6, 4)
+    assert state.robot_pos == (4, 5)
     assert state.overlay_visible is False
 
 
