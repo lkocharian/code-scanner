@@ -6,9 +6,27 @@ from pathlib import Path
 from code_scanner.issues import Issue
 from code_scanner.map_renderer import (
     build_room_graph, render_room, Room, PlacedObject, ROBOT_WIDTH,
+    COL_DEFAULT, COL_WALL, COL_ROBOT, COL_FILE_OK, COL_FILE_WARN,
+    COL_FILE_DANGER, COL_DOORWAY, COL_FLOOR, COL_DECOR, COL_TITLE, COL_STATUS,
 )
 from code_scanner.overlay import format_overlay_lines
 from code_scanner.ai_suggestions import get_suggestion
+
+
+def _init_colors():
+    curses.start_color()
+    curses.use_default_colors()
+    # COL_DEFAULT (0) is the default pair, can't be redefined
+    curses.init_pair(COL_WALL, curses.COLOR_CYAN, -1)
+    curses.init_pair(COL_ROBOT, curses.COLOR_GREEN, -1)
+    curses.init_pair(COL_FILE_OK, curses.COLOR_WHITE, -1)
+    curses.init_pair(COL_FILE_WARN, curses.COLOR_YELLOW, -1)
+    curses.init_pair(COL_FILE_DANGER, curses.COLOR_RED, -1)
+    curses.init_pair(COL_DOORWAY, curses.COLOR_MAGENTA, -1)
+    curses.init_pair(COL_FLOOR, 8 if curses.COLORS >= 16 else curses.COLOR_WHITE, -1)
+    curses.init_pair(COL_DECOR, curses.COLOR_BLUE, -1)
+    curses.init_pair(COL_TITLE, curses.COLOR_CYAN, -1)
+    curses.init_pair(COL_STATUS, curses.COLOR_GREEN, -1)
 
 
 class ExploreState:
@@ -91,7 +109,6 @@ def _find_nearby_object(
     rx, ry = robot_pos
     proximity = 2
 
-    # Check file objects
     for obj in placed:
         if obj.file_node is None:
             continue
@@ -99,12 +116,10 @@ def _find_nearby_object(
             if obj.file_node.issues:
                 return obj.file_node.issues[0]
 
-    # Check doorway gaps (right wall)
     for dw_row, dw_path in doorway_rows.items():
         if abs(ry - dw_row) <= proximity and rx >= inner_w - 15:
             return dw_path
 
-    # Check parent doorway (left wall)
     if room.parent and abs(ry - parent_row) <= proximity and rx <= 5:
         return "__parent__"
 
@@ -127,6 +142,7 @@ def run_explore(issues: list[Issue]):
         curses.curs_set(0)
         stdscr.nodelay(False)
         stdscr.keypad(True)
+        _init_colors()
 
         while True:
             stdscr.clear()
@@ -135,22 +151,42 @@ def run_explore(issues: list[Issue]):
             inner_w = width - 4
             inner_h = height - 4
 
-            room_lines, placed, doorway_rows, parent_row = render_room(
+            color_lines, placed, doorway_rows, parent_row = render_room(
                 state.current_room, state.robot_pos, width, height
             )
-            for i, line in enumerate(room_lines):
-                if i < height - 1:
+
+            # Draw the color grid
+            for row_idx, line in enumerate(color_lines):
+                if row_idx >= height - 1:
+                    break
+                col = 0
+                for char, color_id in line:
+                    if col >= width - 1:
+                        break
                     try:
-                        stdscr.addnstr(i, 0, line, width - 1)
+                        attr = curses.color_pair(color_id)
+                        # Bold for robot and walls
+                        if color_id == COL_ROBOT:
+                            attr |= curses.A_BOLD
+                        elif color_id == COL_WALL:
+                            attr |= curses.A_BOLD
+                        elif color_id == COL_FILE_DANGER:
+                            attr |= curses.A_BOLD
+                        elif color_id == COL_TITLE:
+                            attr |= curses.A_BOLD
+                        stdscr.addch(row_idx, col, char, attr)
                     except curses.error:
                         pass
+                    col += 1
 
+            # Status bar
             status = " [◉] Move: ←↑↓→  Interact: Enter  Back: Esc  Quit: q"
             try:
-                stdscr.addnstr(height - 1, 0, status, width - 1)
+                stdscr.addnstr(height - 1, 0, status, width - 1, curses.color_pair(COL_STATUS) | curses.A_BOLD)
             except curses.error:
                 pass
 
+            # Overlay panel
             if state.overlay_visible and state.overlay_issue:
                 ov_width = min(width - 4, 60)
                 ov_height = min(height - 4, 20)
@@ -162,7 +198,10 @@ def run_explore(issues: list[Issue]):
                 for i, ov_line in enumerate(ov_lines):
                     if start_y + i < height - 1:
                         try:
-                            stdscr.addnstr(start_y + i, start_x, ov_line, ov_width)
+                            stdscr.addnstr(
+                                start_y + i, start_x, ov_line, ov_width,
+                                curses.color_pair(COL_WALL)
+                            )
                         except curses.error:
                             pass
 

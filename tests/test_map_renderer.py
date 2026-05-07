@@ -1,5 +1,8 @@
 # tests/test_map_renderer.py
-from code_scanner.map_renderer import build_room_graph, render_room, Room
+from code_scanner.map_renderer import (
+    build_room_graph, render_room, Room,
+    COL_WALL, COL_ROBOT, COL_FILE_WARN, COL_DOORWAY, COL_FLOOR, COL_DECOR,
+)
 from code_scanner.issues import Issue
 
 
@@ -47,7 +50,7 @@ def test_room_has_parent():
     assert rooms["a/b"].parent == "a"
 
 
-def test_render_room_returns_spatial_map():
+def test_render_room_returns_color_grid():
     issues = [
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
@@ -55,20 +58,45 @@ def test_render_room_returns_spatial_map():
     rooms = build_room_graph(issues)
     room = rooms["src"]
 
-    lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
+    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
 
-    # Should have box-drawing walls
-    full_text = "\n".join(lines)
-    assert "╔" in full_text
-    assert "╚" in full_text
-    assert "║" in full_text
-    # Should contain the room title
-    assert "src/" in full_text
-    # Should contain the robot sprite
-    assert "[◉]" in full_text
+    # color_lines is a list of lists of (char, color_id) tuples
+    assert len(color_lines) > 0
+    assert isinstance(color_lines[0], list)
+    assert isinstance(color_lines[0][0], tuple)
+
+    # Flatten to check content
+    all_chars = "".join(ch for line in color_lines for ch, _ in line)
+    assert "╔" in all_chars
+    assert "╚" in all_chars
+    assert "src/" in all_chars
+    assert "[◉]" in all_chars
+
     # Should have placed the file object
     assert len(placed) == 1
     assert "app.py" in placed[0].label
+
+
+def test_render_room_has_floor_tiles_and_decorations():
+    issues = [
+        Issue(type="complexity", file_path="src/app.py",
+              function_name="f", line_number=1, severity="high", message="x", metrics={}),
+    ]
+    rooms = build_room_graph(issues)
+    room = rooms["src"]
+
+    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
+
+    # Check for floor tiles and decorations in color data
+    colors_used = set()
+    for line in color_lines:
+        for _, col in line:
+            colors_used.add(col)
+
+    assert COL_FLOOR in colors_used
+    assert COL_DECOR in colors_used
+    assert COL_WALL in colors_used
+    assert COL_ROBOT in colors_used
 
 
 def test_render_room_doorway_gaps():
@@ -81,12 +109,14 @@ def test_render_room_doorway_gaps():
     rooms = build_room_graph(issues)
     room = rooms["src"]
 
-    lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
+    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
 
-    # There should be a doorway row (gap in right wall)
     assert len(doorway_rows) == 1
-    # The doorway row should have a space instead of ║ on the right
+    # Doorway content should use COL_DOORWAY
+    doorway_colors = set()
     for row_idx, dw_path in doorway_rows.items():
-        # +1 for the top border line
-        line = lines[row_idx + 1]
-        assert line.rstrip().endswith(" ") or not line.rstrip().endswith("║")
+        line = color_lines[row_idx + 1]  # +1 for top border
+        for ch, col in line:
+            if col == COL_DOORWAY:
+                doorway_colors.add(col)
+    assert COL_DOORWAY in doorway_colors
