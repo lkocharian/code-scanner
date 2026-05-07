@@ -17,23 +17,53 @@ COL_FLOOR = 7
 COL_DECOR = 8
 COL_TITLE = 9
 COL_STATUS = 10
+COL_STAR = 11
+COL_PLANET = 12
+COL_PLANET_NAME = 13
 
-# Floor tile patterns
+# Floor tile patterns (planet surface)
 FLOOR_TILES = ["·", "·", "·", "·", " ", " ", "·", " "]
 
-# Spaceship decorations — placed randomly in empty space
+# Spaceship decorations on planet surface
 DECORATIONS = [
-    ("╤", COL_DECOR),     # conduit
-    ("◇", COL_DECOR),     # power node
-    ("⊡", COL_DECOR),     # floor panel
-    ("░", COL_DECOR),     # grating
-    ("⌂", COL_DECOR),     # console
-    ("∷", COL_DECOR),     # data port
-    ("⍟", COL_DECOR),     # airlock indicator
+    ("╤", COL_DECOR),
+    ("◇", COL_DECOR),
+    ("⊡", COL_DECOR),
+    ("░", COL_DECOR),
+    ("⌂", COL_DECOR),
+    ("∷", COL_DECOR),
+    ("⍟", COL_DECOR),
+]
+
+# Star map background characters
+STAR_CHARS = [
+    (".", COL_STAR),
+    (".", COL_STAR),
+    (".", COL_STAR),
+    ("+", COL_STAR),
+    ("*", COL_STAR),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
+    (" ", COL_DEFAULT),
 ]
 
 ROBOT_SPRITE = "[◉]"
 ROBOT_WIDTH = 3
+
+# Planet ASCII art template (5 lines tall, ~8 chars wide)
+PLANET_ART = [
+    "  .--.  ",
+    " /    \\ ",
+    "(  {}  )",
+    " \\    / ",
+    "  '--'  ",
+]
+PLANET_WIDTH = 8
+PLANET_HEIGHT = 5
 
 
 @dataclass
@@ -58,6 +88,15 @@ class PlacedObject:
     label: str
     file_node: FileNode | None = None
     doorway_path: str | None = None
+
+
+@dataclass
+class Planet:
+    x: int
+    y: int
+    room_path: str
+    name: str
+    issue_count: int
 
 
 @dataclass
@@ -103,9 +142,108 @@ def build_room_graph(issues: list[Issue]) -> dict[str, Room]:
     return rooms
 
 
+# ─── STAR MAP RENDERING ──────────────────────────────────────────────────────
+
+
+def _place_planets(rooms: dict[str, Room], width: int, height: int) -> list[Planet]:
+    planets = []
+    count = len(rooms)
+    if count == 0:
+        return planets
+
+    # Arrange planets in a grid-like spread across the screen
+    cols = max(1, min(4, count))
+    rows_needed = (count + cols - 1) // cols
+    col_spacing = width // (cols + 1)
+    row_spacing = height // (rows_needed + 1)
+
+    for idx, (room_path, room) in enumerate(rooms.items()):
+        col = idx % cols
+        row = idx // cols
+        x = col_spacing * (col + 1) - PLANET_WIDTH // 2
+        y = row_spacing * (row + 1) - PLANET_HEIGHT // 2
+        x = max(2, min(x, width - PLANET_WIDTH - 2))
+        y = max(1, min(y, height - PLANET_HEIGHT - 2))
+
+        total_issues = sum(f.issue_count for f in room.files)
+        name = PurePosixPath(room_path).name or room_path
+        planets.append(Planet(x=x, y=y, room_path=room_path, name=name, issue_count=total_issues))
+
+    return planets
+
+
+def render_star_map(
+    rooms: dict[str, Room],
+    robot_pos: tuple[int, int],
+    width: int,
+    height: int,
+) -> tuple[list[list[tuple[str, int]]], list[Planet]]:
+    grid: list[list[ColorCell]] = [[ColorCell() for _ in range(width)] for _ in range(height)]
+
+    # Fill starfield background
+    rng = random.Random(12345)
+    for y in range(height):
+        for x in range(width):
+            char, col = STAR_CHARS[rng.randint(0, len(STAR_CHARS) - 1)]
+            grid[y][x] = ColorCell(char=char, color=col)
+
+    # Place planets
+    planets = _place_planets(rooms, width, height)
+    for planet in planets:
+        # Determine planet color by issue severity
+        if planet.issue_count >= 5:
+            pcol = COL_FILE_DANGER
+        elif planet.issue_count >= 2:
+            pcol = COL_FILE_WARN
+        else:
+            pcol = COL_PLANET
+
+        # Draw planet ASCII art
+        # Center marker for the planet body
+        fill = "!!" if planet.issue_count >= 3 else "! " if planet.issue_count >= 1 else "  "
+        art_lines = [
+            "  .--.  ",
+            " /    \\ ",
+            f"( {fill}   )",
+            " \\    / ",
+            "  '--'  ",
+        ]
+        for dy, art_line in enumerate(art_lines):
+            for dx, ch in enumerate(art_line):
+                px = planet.x + dx
+                py = planet.y + dy
+                if 0 <= px < width and 0 <= py < height and ch != " ":
+                    grid[py][px] = ColorCell(char=ch, color=pcol)
+
+        # Draw planet name below
+        name_x = planet.x + (PLANET_WIDTH - len(planet.name)) // 2
+        name_y = planet.y + PLANET_HEIGHT
+        for ci, ch in enumerate(planet.name):
+            px = name_x + ci
+            if 0 <= px < width and 0 <= name_y < height:
+                grid[name_y][px] = ColorCell(char=ch, color=COL_PLANET_NAME)
+
+    # Place robot/ship
+    rx, ry = robot_pos
+    for ci, ch in enumerate(ROBOT_SPRITE):
+        px = rx + ci
+        if 0 <= px < width and 0 <= ry < height:
+            grid[ry][px] = ColorCell(char=ch, color=COL_ROBOT)
+
+    # Convert to color_lines format
+    color_lines: list[list[tuple[str, int]]] = []
+    for row in grid:
+        color_lines.append([(cell.char, cell.color) for cell in row])
+
+    return color_lines, planets
+
+
+# ─── PLANET SURFACE RENDERING ────────────────────────────────────────────────
+
+
 def _place_objects(room: Room, inner_w: int, inner_h: int) -> list[PlacedObject]:
     objects: list[PlacedObject] = []
-    total = len(room.files) + len(room.doorways)
+    total = len(room.files)
     if total == 0:
         return objects
 
@@ -152,7 +290,12 @@ def _place_decorations(grid: list[list[ColorCell]], inner_w: int, inner_h: int, 
             placed += 1
 
 
-def render_room(room: Room, robot_pos: tuple[int, int], width: int, height: int):
+def render_planet_surface(
+    room: Room,
+    robot_pos: tuple[int, int],
+    width: int,
+    height: int,
+) -> tuple[list[list[tuple[str, int]]], list[PlacedObject]]:
     inner_w = width - 4
     inner_h = height - 4
 
@@ -160,22 +303,16 @@ def render_room(room: Room, robot_pos: tuple[int, int], width: int, height: int)
         inner_w = max(inner_w, 20)
         inner_h = max(inner_h, 8)
 
-    # Use room path as seed for consistent decoration placement
     seed = hash(room.path) & 0xFFFFFFFF
 
-    # Initialize color grid
     grid: list[list[ColorCell]] = [[ColorCell() for _ in range(inner_w)] for _ in range(inner_h)]
 
-    # Fill floor tiles
     _fill_floor(grid, inner_w, inner_h, seed)
-
-    # Place spaceship decorations
     _place_decorations(grid, inner_w, inner_h, seed)
 
-    # Place file objects on the grid
+    # Place file objects
     placed = _place_objects(room, inner_w, inner_h)
     for obj in placed:
-        # Determine color based on issue severity
         if obj.file_node:
             if obj.file_node.issue_count >= 3:
                 col = COL_FILE_DANGER
@@ -198,47 +335,22 @@ def render_room(room: Room, robot_pos: tuple[int, int], width: int, height: int)
         if 0 <= px < inner_w and 0 <= ry < inner_h:
             grid[ry][px] = ColorCell(char=ch, color=COL_ROBOT)
 
-    # Determine doorway positions on the right wall
-    doorway_rows: dict[int, str] = {}
-    for di, doorway in enumerate(room.doorways):
-        dir_name = PurePosixPath(doorway).name + "/"
-        dw_row = inner_h // 2 + di * 3 - len(room.doorways)
-        dw_row = max(1, min(dw_row, inner_h - 2))
-        doorway_rows[dw_row] = doorway
-        label = f"▶ {dir_name}"
-        lx = inner_w - len(label) - 1
-        for ci, ch in enumerate(label):
-            px = lx + ci
-            if 0 <= px < inner_w:
-                grid[dw_row][px] = ColorCell(char=ch, color=COL_DOORWAY)
+    # Build framed output
+    planet_name = PurePosixPath(room.path).name or room.path
+    title = f" Planet: {planet_name}/ "
 
-    # Parent room doorway on the left wall
-    parent_row = inner_h // 2 if room.parent else -1
-    if room.parent and 0 <= parent_row < inner_h:
-        label = "◀ back"
-        for ci, ch in enumerate(label):
-            if ci < inner_w:
-                grid[parent_row][ci] = ColorCell(char=ch, color=COL_DOORWAY)
-
-    # Build output structures
-    title = f" {room.path}/ "
+    color_lines: list[list[tuple[str, int]]] = []
 
     # Top wall
+    top_line: list[tuple[str, int]] = []
     top_bar = "═" * inner_w
     title_start = (inner_w - len(title)) // 2
     top_bar = top_bar[:title_start] + title + top_bar[title_start + len(title):]
-
-    # Assemble lines and color map for curses rendering
-    # Each "line" is a list of (char, color_pair) tuples
-    color_lines: list[list[tuple[str, int]]] = []
-
-    # Top border
-    top_line = []
     for ch in "  ╔" + top_bar + "╗":
-        if ch in ("╔", "╗", "═"):
-            top_line.append((ch, COL_WALL))
-        elif ch in title:
+        if ch in title and ch not in ("╔", "╗", "═"):
             top_line.append((ch, COL_TITLE))
+        elif ch in ("╔", "╗", "═"):
+            top_line.append((ch, COL_WALL))
         else:
             top_line.append((ch, COL_DEFAULT))
     color_lines.append(top_line)
@@ -246,32 +358,19 @@ def render_room(room: Room, robot_pos: tuple[int, int], width: int, height: int)
     # Room content rows
     for row_idx in range(inner_h):
         line: list[tuple[str, int]] = []
-
-        # Left margin
         line.append((" ", COL_DEFAULT))
         line.append((" ", COL_DEFAULT))
+        line.append(("║", COL_WALL))
 
-        # Left wall
-        if row_idx == parent_row and room.parent:
-            line.append((" ", COL_DOORWAY))
-        else:
-            line.append(("║", COL_WALL))
-
-        # Grid cells
         for col_idx in range(inner_w):
             cell = grid[row_idx][col_idx]
             line.append((cell.char, cell.color))
 
-        # Right wall
-        if row_idx in doorway_rows:
-            line.append((" ", COL_DOORWAY))
-        else:
-            line.append(("║", COL_WALL))
-
+        line.append(("║", COL_WALL))
         color_lines.append(line)
 
-    # Bottom border
-    bottom_line = []
+    # Bottom wall
+    bottom_line: list[tuple[str, int]] = []
     for ch in "  ╚" + "═" * inner_w + "╝":
         if ch in ("╚", "╝", "═"):
             bottom_line.append((ch, COL_WALL))
@@ -279,4 +378,4 @@ def render_room(room: Room, robot_pos: tuple[int, int], width: int, height: int)
             bottom_line.append((ch, COL_DEFAULT))
     color_lines.append(bottom_line)
 
-    return color_lines, placed, doorway_rows, parent_row
+    return color_lines, placed

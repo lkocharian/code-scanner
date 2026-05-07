@@ -1,7 +1,8 @@
 # tests/test_map_renderer.py
 from code_scanner.map_renderer import (
-    build_room_graph, render_room, Room,
-    COL_WALL, COL_ROBOT, COL_FILE_WARN, COL_DOORWAY, COL_FLOOR, COL_DECOR,
+    build_room_graph, render_star_map, render_planet_surface, Room,
+    COL_WALL, COL_ROBOT, COL_FILE_WARN, COL_FLOOR, COL_DECOR,
+    COL_STAR, COL_PLANET, COL_PLANET_NAME,
 )
 from code_scanner.issues import Issue
 
@@ -50,73 +51,73 @@ def test_room_has_parent():
     assert rooms["a/b"].parent == "a"
 
 
-def test_render_room_returns_color_grid():
+def test_render_star_map_has_starfield_and_planets():
     issues = [
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
+        Issue(type="complexity", file_path="lib/util.py",
+              function_name="g", line_number=5, severity="medium", message="y", metrics={}),
     ]
     rooms = build_room_graph(issues)
-    room = rooms["src"]
 
-    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
+    color_lines, planets = render_star_map(rooms, (4, 3), 60, 20)
 
-    # color_lines is a list of lists of (char, color_id) tuples
     assert len(color_lines) > 0
-    assert isinstance(color_lines[0], list)
-    assert isinstance(color_lines[0][0], tuple)
+    assert len(planets) == 2
 
-    # Flatten to check content
-    all_chars = "".join(ch for line in color_lines for ch, _ in line)
-    assert "╔" in all_chars
-    assert "╚" in all_chars
-    assert "src/" in all_chars
-    assert "[◉]" in all_chars
-
-    # Should have placed the file object
-    assert len(placed) == 1
-    assert "app.py" in placed[0].label
-
-
-def test_render_room_has_floor_tiles_and_decorations():
-    issues = [
-        Issue(type="complexity", file_path="src/app.py",
-              function_name="f", line_number=1, severity="high", message="x", metrics={}),
-    ]
-    rooms = build_room_graph(issues)
-    room = rooms["src"]
-
-    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
-
-    # Check for floor tiles and decorations in color data
+    # Check colors used include stars and planets
     colors_used = set()
     for line in color_lines:
         for _, col in line:
             colors_used.add(col)
 
-    assert COL_FLOOR in colors_used
-    assert COL_DECOR in colors_used
-    assert COL_WALL in colors_used
+    assert COL_STAR in colors_used or COL_DEFAULT in colors_used
     assert COL_ROBOT in colors_used
+    assert COL_PLANET in colors_used or COL_FILE_WARN in colors_used
+
+    # Planet names should appear
+    planet_names = {p.name for p in planets}
+    assert "src" in planet_names
+    assert "lib" in planet_names
 
 
-def test_render_room_doorway_gaps():
+def test_render_planet_surface_has_floor_and_files():
     issues = [
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
-        Issue(type="complexity", file_path="src/lib/helper.py",
-              function_name="g", line_number=5, severity="medium", message="y", metrics={}),
     ]
     rooms = build_room_graph(issues)
     room = rooms["src"]
 
-    color_lines, placed, doorway_rows, parent_row = render_room(room, (4, 3), 60, 20)
+    color_lines, placed = render_planet_surface(room, (4, 3), 60, 20)
 
-    assert len(doorway_rows) == 1
-    # Doorway content should use COL_DOORWAY
-    doorway_colors = set()
-    for row_idx, dw_path in doorway_rows.items():
-        line = color_lines[row_idx + 1]  # +1 for top border
+    colors_used = set()
+    all_chars = ""
+    for line in color_lines:
         for ch, col in line:
-            if col == COL_DOORWAY:
-                doorway_colors.add(col)
-    assert COL_DOORWAY in doorway_colors
+            colors_used.add(col)
+            all_chars += ch
+
+    assert COL_FLOOR in colors_used
+    assert COL_DECOR in colors_used
+    assert COL_WALL in colors_used
+    assert COL_ROBOT in colors_used
+    assert "[◉]" in all_chars
+    assert "app.py" in all_chars
+
+    assert len(placed) == 1
+    assert "app.py" in placed[0].label
+
+
+def test_render_planet_surface_title():
+    issues = [
+        Issue(type="complexity", file_path="code_scanner/ui.py",
+              function_name="f", line_number=1, severity="high", message="x", metrics={}),
+    ]
+    rooms = build_room_graph(issues)
+    room = rooms["code_scanner"]
+
+    color_lines, placed = render_planet_surface(room, (4, 3), 60, 20)
+
+    all_chars = "".join(ch for line in color_lines for ch, _ in line)
+    assert "Planet: code_scanner/" in all_chars

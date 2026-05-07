@@ -4,7 +4,7 @@ from code_scanner.issues import Issue
 from code_scanner.map_renderer import build_room_graph
 
 
-def test_explore_state_initial_room():
+def test_explore_state_starts_on_starmap():
     issues = [
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
@@ -14,12 +14,12 @@ def test_explore_state_initial_room():
     rooms = build_room_graph(issues)
     state = ExploreState(rooms)
 
-    assert state.current_room_path == "src"
-    assert state.robot_pos == (4, 5)
+    assert state.mode == "starmap"
+    assert state.current_planet is None
     assert state.overlay_visible is False
 
 
-def test_explore_state_enter_doorway():
+def test_explore_state_land_on_planet():
     issues = [
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
@@ -29,23 +29,25 @@ def test_explore_state_enter_doorway():
     rooms = build_room_graph(issues)
     state = ExploreState(rooms)
 
-    state.enter_room("src/lib")
-    assert state.current_room_path == "src/lib"
+    state.land_on_planet("src")
+    assert state.mode == "surface"
+    assert state.current_planet == "src"
+    assert state.current_room is not None
+    assert state.current_room.path == "src"
 
 
-def test_explore_state_go_back():
+def test_explore_state_launch_back_to_starmap():
     issues = [
-        Issue(type="complexity", file_path="src/lib/helper.py",
-              function_name="g", line_number=5, severity="medium", message="y", metrics={}),
         Issue(type="complexity", file_path="src/app.py",
               function_name="f", line_number=1, severity="high", message="x", metrics={}),
     ]
     rooms = build_room_graph(issues)
     state = ExploreState(rooms)
 
-    state.enter_room("src/lib")
-    state.go_back()
-    assert state.current_room_path == "src"
+    state.land_on_planet("src")
+    state.launch_to_starmap()
+    assert state.mode == "starmap"
+    assert state.current_planet is None
 
 
 def test_explore_state_show_hide_overlay():
@@ -56,6 +58,7 @@ def test_explore_state_show_hide_overlay():
     rooms = build_room_graph(issues)
     state = ExploreState(rooms)
 
+    state.land_on_planet("src")
     issue = issues[0]
     state.show_overlay(issue)
     assert state.overlay_visible is True

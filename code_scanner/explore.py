@@ -5,9 +5,11 @@ from pathlib import Path
 
 from code_scanner.issues import Issue
 from code_scanner.map_renderer import (
-    build_room_graph, render_room, Room, PlacedObject, ROBOT_WIDTH,
+    build_room_graph, render_star_map, render_planet_surface,
+    Room, PlacedObject, Planet, ROBOT_WIDTH, PLANET_WIDTH, PLANET_HEIGHT,
     COL_DEFAULT, COL_WALL, COL_ROBOT, COL_FILE_OK, COL_FILE_WARN,
-    COL_FILE_DANGER, COL_DOORWAY, COL_FLOOR, COL_DECOR, COL_TITLE, COL_STATUS,
+    COL_FILE_DANGER, COL_DOORWAY, COL_FLOOR, COL_DECOR, COL_TITLE,
+    COL_STATUS, COL_STAR, COL_PLANET, COL_PLANET_NAME,
 )
 from code_scanner.overlay import format_overlay_lines
 from code_scanner.ai_suggestions import get_suggestion
@@ -16,7 +18,6 @@ from code_scanner.ai_suggestions import get_suggestion
 def _init_colors():
     curses.start_color()
     curses.use_default_colors()
-    # COL_DEFAULT (0) is the default pair, can't be redefined
     curses.init_pair(COL_WALL, curses.COLOR_CYAN, -1)
     curses.init_pair(COL_ROBOT, curses.COLOR_GREEN, -1)
     curses.init_pair(COL_FILE_OK, curses.COLOR_WHITE, -1)
@@ -27,37 +28,38 @@ def _init_colors():
     curses.init_pair(COL_DECOR, curses.COLOR_BLUE, -1)
     curses.init_pair(COL_TITLE, curses.COLOR_CYAN, -1)
     curses.init_pair(COL_STATUS, curses.COLOR_GREEN, -1)
+    curses.init_pair(COL_STAR, 8 if curses.COLORS >= 16 else curses.COLOR_WHITE, -1)
+    curses.init_pair(COL_PLANET, curses.COLOR_CYAN, -1)
+    curses.init_pair(COL_PLANET_NAME, curses.COLOR_WHITE, -1)
 
 
 class ExploreState:
     def __init__(self, rooms: dict[str, Room]):
         self.rooms = rooms
-        self.current_room_path = self._find_start_room()
         self.robot_pos = (4, 5)
+        self.mode = "starmap"  # "starmap" or "surface"
+        self.current_planet: str | None = None
         self.overlay_visible = False
         self.overlay_issue: Issue | None = None
         self.overlay_suggestion: str | None = None
         self._suggestion_loading = False
 
-    def _find_start_room(self) -> str:
-        if not self.rooms:
-            return ""
-        return min(self.rooms.keys(), key=lambda p: p.count("/"))
+    def land_on_planet(self, room_path: str):
+        if room_path in self.rooms:
+            self.current_planet = room_path
+            self.mode = "surface"
+            self.robot_pos = (4, 5)
+
+    def launch_to_starmap(self):
+        self.mode = "starmap"
+        self.current_planet = None
+        self.robot_pos = (4, 5)
 
     @property
-    def current_room(self) -> Room:
-        return self.rooms[self.current_room_path]
-
-    def enter_room(self, room_path: str):
-        if room_path in self.rooms:
-            self.current_room_path = room_path
-            self.robot_pos = (4, 5)
-
-    def go_back(self):
-        parent = self.current_room.parent
-        if parent and parent in self.rooms:
-            self.current_room_path = parent
-            self.robot_pos = (4, 5)
+    def current_room(self) -> Room | None:
+        if self.current_planet and self.current_planet in self.rooms:
+            return self.rooms[self.current_planet]
+        return None
 
     def move(self, dy: int, dx: int, max_y: int, max_x: int):
         new_y = self.robot_pos[1] + dy
@@ -98,32 +100,54 @@ def _fetch_suggestion_async(state: ExploreState):
     state._suggestion_loading = False
 
 
-def _find_nearby_object(
-    robot_pos: tuple[int, int],
-    placed: list[PlacedObject],
-    doorway_rows: dict[int, str],
-    parent_row: int,
-    inner_w: int,
-    room: Room,
-) -> Issue | str | None:
+def _find_nearby_planet(robot_pos: tuple[int, int], planets: list[Planet]) -> Planet | None:
+    rx, ry = robot_pos
+    for planet in planets:
+        # Check if robot overlaps with planet's bounding box (with some padding)
+        if (planet.x - 2 <= rx <= planet.x + PLANET_WIDTH + 2 and
+                planet.y - 1 <= ry <= planet.y + PLANET_HEIGHT + 1):
+            return planet
+    return None
+
+
+def _find_nearby_file(robot_pos: tuple[int, int], placed: list[PlacedObject]) -> Issue | None:
     rx, ry = robot_pos
     proximity = 2
-
     for obj in placed:
         if obj.file_node is None:
             continue
         if abs(ry - obj.y) <= proximity and obj.x - proximity <= rx <= obj.x + len(obj.label) + proximity:
             if obj.file_node.issues:
                 return obj.file_node.issues[0]
-
-    for dw_row, dw_path in doorway_rows.items():
-        if abs(ry - dw_row) <= proximity and rx >= inner_w - 15:
-            return dw_path
-
-    if room.parent and abs(ry - parent_row) <= proximity and rx <= 5:
-        return "__parent__"
-
     return None
+
+
+def _draw_color_lines(stdscr, color_lines: list[list[tuple[str, int]]], height: int, width: int):
+    for row_idx, line in enumerate(color_lines):
+        if row_idx >= height - 1:
+            break
+        col = 0
+        for char, color_id in line:
+            if col >= width - 1:
+                break
+            try:
+                attr = curses.color_pair(color_id)
+                if color_id == COL_ROBOT:
+                    attr |= curses.A_BOLD
+                elif color_id == COL_WALL:
+                    attr |= curses.A_BOLD
+                elif color_id == COL_FILE_DANGER:
+                    attr |= curses.A_BOLD
+                elif color_id == COL_TITLE:
+                    attr |= curses.A_BOLD
+                elif color_id == COL_PLANET:
+                    attr |= curses.A_BOLD
+                elif color_id == COL_PLANET_NAME:
+                    attr |= curses.A_BOLD
+                stdscr.addch(row_idx, col, char, attr)
+            except curses.error:
+                pass
+            col += 1
 
 
 def run_explore(issues: list[Issue]):
@@ -148,96 +172,113 @@ def run_explore(issues: list[Issue]):
             stdscr.clear()
             height, width = stdscr.getmaxyx()
 
-            inner_w = width - 4
-            inner_h = height - 4
-
-            color_lines, placed, doorway_rows, parent_row = render_room(
-                state.current_room, state.robot_pos, width, height
-            )
-
-            # Draw the color grid
-            for row_idx, line in enumerate(color_lines):
-                if row_idx >= height - 1:
-                    break
-                col = 0
-                for char, color_id in line:
-                    if col >= width - 1:
-                        break
-                    try:
-                        attr = curses.color_pair(color_id)
-                        # Bold for robot and walls
-                        if color_id == COL_ROBOT:
-                            attr |= curses.A_BOLD
-                        elif color_id == COL_WALL:
-                            attr |= curses.A_BOLD
-                        elif color_id == COL_FILE_DANGER:
-                            attr |= curses.A_BOLD
-                        elif color_id == COL_TITLE:
-                            attr |= curses.A_BOLD
-                        stdscr.addch(row_idx, col, char, attr)
-                    except curses.error:
-                        pass
-                    col += 1
-
-            # Status bar
-            status = " [◉] Move: ←↑↓→  Interact: Enter  Back: Esc  Quit: q"
-            try:
-                stdscr.addnstr(height - 1, 0, status, width - 1, curses.color_pair(COL_STATUS) | curses.A_BOLD)
-            except curses.error:
-                pass
-
-            # Overlay panel
-            if state.overlay_visible and state.overlay_issue:
-                ov_width = min(width - 4, 60)
-                ov_height = min(height - 4, 20)
-                ov_lines = format_overlay_lines(
-                    state.overlay_issue, state.overlay_suggestion, ov_width, ov_height
-                )
-                start_y = (height - ov_height) // 2
-                start_x = (width - ov_width) // 2
-                for i, ov_line in enumerate(ov_lines):
-                    if start_y + i < height - 1:
-                        try:
-                            stdscr.addnstr(
-                                start_y + i, start_x, ov_line, ov_width,
-                                curses.color_pair(COL_WALL)
-                            )
-                        except curses.error:
-                            pass
+            if state.mode == "starmap":
+                _render_starmap_frame(stdscr, state, rooms, height, width)
+            else:
+                _render_surface_frame(stdscr, state, height, width)
 
             stdscr.refresh()
-
             key = stdscr.getch()
 
             if state.overlay_visible:
-                if key == 27:  # Esc
+                if key == 27:
                     state.hide_overlay()
                 continue
 
             if key == ord("q"):
-                break
+                if state.mode == "surface":
+                    state.launch_to_starmap()
+                else:
+                    break
             elif key == curses.KEY_UP:
-                state.move(-1, 0, inner_h, inner_w)
+                max_y = height - 2 if state.mode == "starmap" else height - 6
+                max_x = width - 2 if state.mode == "starmap" else width - 6
+                state.move(-1, 0, max_y, max_x)
             elif key == curses.KEY_DOWN:
-                state.move(1, 0, inner_h, inner_w)
+                max_y = height - 2 if state.mode == "starmap" else height - 6
+                max_x = width - 2 if state.mode == "starmap" else width - 6
+                state.move(1, 0, max_y, max_x)
             elif key == curses.KEY_LEFT:
-                state.move(0, -1, inner_h, inner_w)
+                max_y = height - 2 if state.mode == "starmap" else height - 6
+                max_x = width - 2 if state.mode == "starmap" else width - 6
+                state.move(0, -1, max_y, max_x)
             elif key == curses.KEY_RIGHT:
-                state.move(0, 1, inner_h, inner_w)
-            elif key == 27:  # Esc — go back
-                state.go_back()
+                max_y = height - 2 if state.mode == "starmap" else height - 6
+                max_x = width - 2 if state.mode == "starmap" else width - 6
+                state.move(0, 1, max_y, max_x)
+            elif key == 27:  # Esc
+                if state.mode == "surface":
+                    state.launch_to_starmap()
             elif key in (curses.KEY_ENTER, 10, 13):
-                target = _find_nearby_object(
-                    state.robot_pos, placed, doorway_rows, parent_row, inner_w, state.current_room
-                )
-                if isinstance(target, Issue):
-                    state.show_overlay(target)
-                    thread = threading.Thread(target=_fetch_suggestion_async, args=(state,))
-                    thread.daemon = True
-                    thread.start()
-                elif target == "__parent__":
-                    state.go_back()
-                elif isinstance(target, str):
-                    state.enter_room(target)
+                if state.mode == "starmap":
+                    _handle_starmap_interact(stdscr, state, rooms, height, width)
+                else:
+                    _handle_surface_interact(stdscr, state, height, width)
 
     curses.wrapper(_main)
+
+
+def _render_starmap_frame(stdscr, state: ExploreState, rooms: dict[str, Room], height: int, width: int):
+    color_lines, planets = render_star_map(rooms, state.robot_pos, width, height - 1)
+    _draw_color_lines(stdscr, color_lines, height, width)
+
+    status = " [◉] STAR MAP  |  ←↑↓→ Fly  Enter: Land  q: Quit"
+    try:
+        stdscr.addnstr(height - 1, 0, status, width - 1, curses.color_pair(COL_STATUS) | curses.A_BOLD)
+    except curses.error:
+        pass
+
+
+def _render_surface_frame(stdscr, state: ExploreState, height: int, width: int):
+    room = state.current_room
+    if room is None:
+        return
+
+    color_lines, placed = render_planet_surface(room, state.robot_pos, width, height - 1)
+    _draw_color_lines(stdscr, color_lines, height, width)
+
+    status = " [◉] PLANET SURFACE  |  ←↑↓→ Move  Enter: Inspect  Esc/q: Launch"
+    try:
+        stdscr.addnstr(height - 1, 0, status, width - 1, curses.color_pair(COL_STATUS) | curses.A_BOLD)
+    except curses.error:
+        pass
+
+    # Overlay
+    if state.overlay_visible and state.overlay_issue:
+        ov_width = min(width - 4, 60)
+        ov_height = min(height - 4, 20)
+        ov_lines = format_overlay_lines(
+            state.overlay_issue, state.overlay_suggestion, ov_width, ov_height
+        )
+        start_y = (height - ov_height) // 2
+        start_x = (width - ov_width) // 2
+        for i, ov_line in enumerate(ov_lines):
+            if start_y + i < height - 1:
+                try:
+                    stdscr.addnstr(
+                        start_y + i, start_x, ov_line, ov_width,
+                        curses.color_pair(COL_WALL)
+                    )
+                except curses.error:
+                    pass
+
+
+def _handle_starmap_interact(stdscr, state: ExploreState, rooms: dict[str, Room], height: int, width: int):
+    color_lines, planets = render_star_map(rooms, state.robot_pos, width, height - 1)
+    planet = _find_nearby_planet(state.robot_pos, planets)
+    if planet:
+        state.land_on_planet(planet.room_path)
+
+
+def _handle_surface_interact(stdscr, state: ExploreState, height: int, width: int):
+    room = state.current_room
+    if room is None:
+        return
+
+    color_lines, placed = render_planet_surface(room, state.robot_pos, width, height - 1)
+    target = _find_nearby_file(state.robot_pos, placed)
+    if target:
+        state.show_overlay(target)
+        thread = threading.Thread(target=_fetch_suggestion_async, args=(state,))
+        thread.daemon = True
+        thread.start()
