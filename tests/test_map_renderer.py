@@ -81,6 +81,24 @@ def test_render_star_map_has_starfield_and_planets():
     assert "lib" in planet_names
 
 
+def test_star_map_merges_child_directories_into_parent_planet():
+    issues = [
+        Issue(type="complexity", file_path="code_scanner/ui.py",
+              function_name="f", line_number=1, severity="high", message="x", metrics={}),
+        Issue(type="complexity", file_path="code_scanner/analyzers/complexity.py",
+              function_name="g", line_number=5, severity="medium", message="y", metrics={}),
+    ]
+    rooms = build_room_graph(issues)
+
+    color_lines, planets = render_star_map(rooms, (4, 3), 60, 20)
+
+    # Should be ONE planet (code_scanner), not two separate ones
+    assert len(planets) == 1
+    assert planets[0].name == "code_scanner"
+    # Issue count should include child dirs
+    assert planets[0].issue_count == 2
+
+
 def test_render_planet_surface_has_floor_and_files():
     issues = [
         Issue(type="complexity", file_path="src/app.py",

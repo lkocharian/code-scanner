@@ -145,9 +145,31 @@ def build_room_graph(issues: list[Issue]) -> dict[str, Room]:
 # ─── STAR MAP RENDERING ──────────────────────────────────────────────────────
 
 
+def _find_top_level_rooms(rooms: dict[str, Room]) -> dict[str, list[str]]:
+    """Group rooms by their top-level directory. Returns {top_level_path: [all_room_paths_under_it]}."""
+    all_paths = sorted(rooms.keys(), key=lambda p: p.count("/"))
+    top_levels: dict[str, list[str]] = {}
+
+    for path in all_paths:
+        # Check if this path is a child of any existing top-level
+        found_parent = False
+        for top in top_levels:
+            if path.startswith(top + "/"):
+                top_levels[top].append(path)
+                found_parent = True
+                break
+        if not found_parent:
+            top_levels[path] = [path]
+
+    return top_levels
+
+
 def _place_planets(rooms: dict[str, Room], width: int, height: int) -> list[Planet]:
     planets = []
-    count = len(rooms)
+
+    # Only create planets for top-level directories; merge children into them
+    top_level_groups = _find_top_level_rooms(rooms)
+    count = len(top_level_groups)
     if count == 0:
         return planets
 
@@ -157,7 +179,7 @@ def _place_planets(rooms: dict[str, Room], width: int, height: int) -> list[Plan
     col_spacing = width // (cols + 1)
     row_spacing = height // (rows_needed + 1)
 
-    for idx, (room_path, room) in enumerate(rooms.items()):
+    for idx, (top_path, child_paths) in enumerate(top_level_groups.items()):
         col = idx % cols
         row = idx // cols
         x = col_spacing * (col + 1) - PLANET_WIDTH // 2
@@ -165,9 +187,14 @@ def _place_planets(rooms: dict[str, Room], width: int, height: int) -> list[Plan
         x = max(2, min(x, width - PLANET_WIDTH - 2))
         y = max(1, min(y, height - PLANET_HEIGHT - 2))
 
-        total_issues = sum(f.issue_count for f in room.files)
-        name = PurePosixPath(room_path).name or room_path
-        planets.append(Planet(x=x, y=y, room_path=room_path, name=name, issue_count=total_issues))
+        # Sum issues across all child rooms
+        total_issues = 0
+        for cp in child_paths:
+            if cp in rooms:
+                total_issues += sum(f.issue_count for f in rooms[cp].files)
+
+        name = PurePosixPath(top_path).name or top_path
+        planets.append(Planet(x=x, y=y, room_path=top_path, name=name, issue_count=total_issues))
 
     return planets
 

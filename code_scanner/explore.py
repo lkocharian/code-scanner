@@ -6,7 +6,7 @@ from pathlib import Path
 from code_scanner.issues import Issue
 from code_scanner.map_renderer import (
     build_room_graph, render_star_map, render_planet_surface,
-    Room, PlacedObject, Planet, ROBOT_WIDTH, PLANET_WIDTH, PLANET_HEIGHT,
+    Room, PlacedObject, Planet, FileNode, ROBOT_WIDTH, PLANET_WIDTH, PLANET_HEIGHT,
     COL_DEFAULT, COL_WALL, COL_ROBOT, COL_FILE_OK, COL_FILE_WARN,
     COL_FILE_DANGER, COL_DOORWAY, COL_FLOOR, COL_DECOR, COL_TITLE,
     COL_STATUS, COL_STAR, COL_PLANET, COL_PLANET_NAME,
@@ -49,6 +49,32 @@ class ExploreState:
             self.current_planet = room_path
             self.mode = "surface"
             self.robot_pos = (4, 5)
+
+    def get_merged_room(self) -> Room | None:
+        """Get a merged room containing files from the planet and all child dirs."""
+        if not self.current_planet:
+            return None
+        base = self.current_planet
+        merged_files: list[FileNode] = []
+        for path, room in self.rooms.items():
+            if path == base or path.startswith(base + "/"):
+                for fnode in room.files:
+                    # Prefix with relative sub-path for clarity
+                    if path != base:
+                        rel = path[len(base) + 1:]
+                        display_name = f"{rel}/{fnode.name}"
+                    else:
+                        display_name = fnode.name
+                    merged_files.append(FileNode(
+                        name=display_name,
+                        issue_count=fnode.issue_count,
+                        issues=fnode.issues,
+                    ))
+        if not merged_files:
+            return None
+        from pathlib import PurePosixPath
+        name = PurePosixPath(base).name or base
+        return Room(path=base, files=merged_files)
 
     def launch_to_starmap(self):
         self.mode = "starmap"
@@ -230,7 +256,7 @@ def _render_starmap_frame(stdscr, state: ExploreState, rooms: dict[str, Room], h
 
 
 def _render_surface_frame(stdscr, state: ExploreState, height: int, width: int):
-    room = state.current_room
+    room = state.get_merged_room()
     if room is None:
         return
 
@@ -271,7 +297,7 @@ def _handle_starmap_interact(stdscr, state: ExploreState, rooms: dict[str, Room]
 
 
 def _handle_surface_interact(stdscr, state: ExploreState, height: int, width: int):
-    room = state.current_room
+    room = state.get_merged_room()
     if room is None:
         return
 
