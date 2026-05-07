@@ -8,38 +8,59 @@ from code_scanner.analyzers.duplication import analyze_duplication
 from code_scanner.analyzers.documentation import analyze_documentation
 from code_scanner.scoring import compute_composite
 
+ALL_ANALYZERS = ["complexity", "test_coverage", "duplication", "documentation"]
 
-def run(path: str) -> None:
+
+def run_selected(path: str, analyzers: list[str]) -> dict:
     root = Path(path).resolve()
     file_set = discover_files(root)
 
     if not file_set.source_files and not file_set.test_files:
+        return {}
+
+    results = {
+        "source_count": len(file_set.source_files),
+        "test_count": len(file_set.test_files),
+    }
+
+    if "complexity" in analyzers:
+        results["complexity"] = analyze_complexity(file_set.source_files)
+    if "test_coverage" in analyzers:
+        results["test_coverage"] = analyze_test_coverage(
+            source_count=len(file_set.source_files),
+            test_count=len(file_set.test_files),
+        )
+    if "duplication" in analyzers:
+        results["duplication"] = analyze_duplication(file_set.all_files)
+    if "documentation" in analyzers:
+        results["documentation"] = analyze_documentation(file_set.source_files)
+
+    if all(k in results for k in ALL_ANALYZERS):
+        results["composite"] = compute_composite(
+            complexity=results["complexity"].score,
+            test_coverage=results["test_coverage"].score,
+            duplication=results["duplication"].score,
+            documentation=results["documentation"].score,
+        )
+
+    return results
+
+
+def run(path: str) -> None:
+    results = run_selected(path, ALL_ANALYZERS)
+
+    if not results:
         print("No Python files found.")
         return
 
-    complexity_result = analyze_complexity(file_set.source_files)
-    test_result = analyze_test_coverage(
-        source_count=len(file_set.source_files),
-        test_count=len(file_set.test_files),
-    )
-    duplication_result = analyze_duplication(file_set.all_files)
-    documentation_result = analyze_documentation(file_set.source_files)
-
-    composite = compute_composite(
-        complexity=complexity_result.score,
-        test_coverage=test_result.score,
-        duplication=duplication_result.score,
-        documentation=documentation_result.score,
-    )
-
     _print_report(
-        source_count=len(file_set.source_files),
-        test_count=len(file_set.test_files),
-        complexity=complexity_result,
-        test_coverage=test_result,
-        duplication=duplication_result,
-        documentation=documentation_result,
-        composite=composite,
+        source_count=results["source_count"],
+        test_count=results["test_count"],
+        complexity=results["complexity"],
+        test_coverage=results["test_coverage"],
+        duplication=results["duplication"],
+        documentation=results["documentation"],
+        composite=results["composite"],
     )
 
 
