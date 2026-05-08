@@ -1,5 +1,6 @@
 # code_scanner/explore.py
 import curses
+import time
 import threading
 from pathlib import Path
 
@@ -117,13 +118,17 @@ def _read_source_snippet(file_path: str, line_number: int, context: int = 50) ->
 
 
 def _fetch_suggestion_async(state: ExploreState):
-    if state.overlay_issue is None:
-        return
-    issue = state.overlay_issue
-    snippet = _read_source_snippet(issue.file_path, issue.line_number)
-    suggestion = get_suggestion(issue, snippet)
-    state.overlay_suggestion = suggestion
-    state._suggestion_loading = False
+    try:
+        if state.overlay_issue is None:
+            return
+        issue = state.overlay_issue
+        snippet = _read_source_snippet(issue.file_path, issue.line_number)
+        suggestion = get_suggestion(issue, snippet)
+        state.overlay_suggestion = suggestion
+    except Exception:
+        state.overlay_suggestion = "AI suggestion unavailable."
+    finally:
+        state._suggestion_loading = False
 
 
 def _find_nearby_planet(robot_pos: tuple[int, int], planets: list[Planet]) -> Planet | None:
@@ -204,11 +209,15 @@ def run_explore(issues: list[Issue]):
                 _render_surface_frame(stdscr, state, height, width)
 
             stdscr.refresh()
+
+            stdscr.nodelay(state.overlay_visible)
             key = stdscr.getch()
 
             if state.overlay_visible:
                 if key == 27:
                     state.hide_overlay()
+                else:
+                    time.sleep(0.2)
                 continue
 
             if key == ord("q"):
@@ -305,6 +314,5 @@ def _handle_surface_interact(stdscr, state: ExploreState, height: int, width: in
     target = _find_nearby_file(state.robot_pos, placed)
     if target:
         state.show_overlay(target)
-        thread = threading.Thread(target=_fetch_suggestion_async, args=(state,))
-        thread.daemon = True
+        thread = threading.Thread(target=_fetch_suggestion_async, args=(state,), daemon=True)
         thread.start()

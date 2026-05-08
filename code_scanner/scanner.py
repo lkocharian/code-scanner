@@ -56,15 +56,28 @@ def run_selected(path: str, analyzers: list[str]) -> dict:
     if "duplication" in results:
         for block in results["duplication"].blocks:
             for filepath, start, end in block.locations:
+                resolved = filepath
+                if "/" not in filepath and not filepath.endswith(".py"):
+                    candidate = Path(filepath.replace(".", "/") + ".py")
+                    if candidate.exists():
+                        resolved = str(candidate)
                 all_issues.append(Issue(
                     type="duplication",
-                    file_path=filepath,
+                    file_path=resolved,
                     function_name=None,
                     line_number=start,
                     severity="medium" if block.line_count > 10 else "low",
                     message=f"Duplicated block ({block.line_count} lines)",
                     metrics={"line_count": block.line_count, "start": start, "end": end},
                 ))
+    for issue in all_issues:
+        p = Path(issue.file_path)
+        if p.is_absolute():
+            try:
+                issue.file_path = str(p.relative_to(root))
+            except ValueError:
+                pass
+
     results["issues"] = all_issues
 
     return results

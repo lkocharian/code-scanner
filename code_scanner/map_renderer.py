@@ -193,7 +193,7 @@ def _place_planets(rooms: dict[str, Room], width: int, height: int) -> list[Plan
             if cp in rooms:
                 total_issues += sum(f.issue_count for f in rooms[cp].files)
 
-        name = PurePosixPath(top_path).name or top_path
+        name = PurePosixPath(top_path).name if top_path != "." else "(root)"
         planets.append(Planet(x=x, y=y, room_path=top_path, name=name, issue_count=total_issues))
 
     return planets

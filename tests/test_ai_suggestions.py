@@ -1,37 +1,9 @@
 # tests/test_ai_suggestions.py
-from unittest.mock import patch, MagicMock
-
-from code_scanner.ai_suggestions import build_prompt, get_suggestion
+from code_scanner.ai_suggestions import get_suggestion
 from code_scanner.issues import Issue
 
 
-def test_build_prompt_includes_issue_context():
-    issue = Issue(
-        type="complexity",
-        file_path="code_scanner/ui.py",
-        function_name="print_radar_chart",
-        line_number=112,
-        severity="high",
-        message="Cyclomatic complexity 14, nesting depth 5",
-        metrics={"cyclomatic": 14, "nesting_depth": 5},
-    )
-    source_snippet = "def print_radar_chart(scores):\n    # lots of code\n    pass"
-    prompt = build_prompt(issue, source_snippet)
-
-    assert "print_radar_chart" in prompt
-    assert "complexity" in prompt.lower()
-    assert "code_scanner/ui.py" in prompt
-    assert source_snippet in prompt
-
-
-@patch("code_scanner.ai_suggestions.anthropic")
-def test_get_suggestion_returns_text(mock_anthropic):
-    mock_client = MagicMock()
-    mock_anthropic.Anthropic.return_value = mock_client
-    mock_client.messages.create.return_value = MagicMock(
-        content=[MagicMock(text="Extract the ring-drawing loop into a helper function.")]
-    )
-
+def test_get_suggestion_returns_complexity_advice():
     issue = Issue(
         type="complexity",
         file_path="code_scanner/ui.py",
@@ -42,23 +14,33 @@ def test_get_suggestion_returns_text(mock_anthropic):
         metrics={"cyclomatic": 14},
     )
     result = get_suggestion(issue, "def print_radar_chart(): pass")
-    assert "Extract" in result
+    assert "print_radar_chart" in result
+    assert "break" in result.lower() or "extract" in result.lower() or "smaller" in result.lower()
 
 
-@patch("code_scanner.ai_suggestions.anthropic")
-def test_get_suggestion_handles_timeout(mock_anthropic):
-    mock_client = MagicMock()
-    mock_anthropic.Anthropic.return_value = mock_client
-    mock_client.messages.create.side_effect = Exception("Connection timeout")
-
+def test_get_suggestion_returns_documentation_advice():
     issue = Issue(
-        type="complexity",
-        file_path="unique_file.py",
-        function_name="f",
+        type="documentation",
+        file_path="code_scanner/scanner.py",
+        function_name="run",
         line_number=1,
-        severity="high",
-        message="test",
+        severity="low",
+        message="Missing docstring",
         metrics={},
     )
-    result = get_suggestion(issue, "def f(): pass")
-    assert "unavailable" in result.lower()
+    result = get_suggestion(issue, "def run(): pass")
+    assert "docstring" in result.lower()
+
+
+def test_get_suggestion_returns_default_for_unknown_type():
+    issue = Issue(
+        type="unknown_type",
+        file_path="foo.py",
+        function_name=None,
+        line_number=1,
+        severity="low",
+        message="Something",
+        metrics={},
+    )
+    result = get_suggestion(issue, "x = 1")
+    assert len(result) > 0
